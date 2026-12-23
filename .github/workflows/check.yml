@@ -1,0 +1,53 @@
+name: 3 - Проверка писем (автоматически)
+
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vulcan-state
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Установить библиотеки
+        run: pip install -q -r requirements.txt
+
+      - name: Восстановить состояние
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: python state.py unpack
+
+      - name: Проверить новые письма
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          SEND_ORIGINAL: "1"
+          FIRST_RUN_SEND: "3"
+        run: python bot.py --once
+
+      - name: Сохранить состояние
+        if: always()
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          python state.py pack
+          date -u +%Y-%m > alive.txt
+          git config user.name "vulcan-bot"
+          git config user.email "vulcan-bot@users.noreply.github.com"
+          git add state.enc alive.txt
+          git diff --cached --quiet || (git commit -q -m "Обновление состояния" && git push -q)
