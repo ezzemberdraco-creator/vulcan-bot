@@ -1,0 +1,6 @@
+httpx
+python-dotenv
+deep-translator
+cryptography
+# Библиотека eduVULCAN, зафиксирована на проверенной версии (чтобы код не подменили незаметно)
+eduvulcan-api @ git+https://github.com/aqualx/eduvulcan-py.git@f3a6fcf8b7793eefca81ec467e4391f97198d099
