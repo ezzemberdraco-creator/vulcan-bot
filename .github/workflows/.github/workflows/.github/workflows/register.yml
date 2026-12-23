@@ -1,0 +1,78 @@
+name: 1 - Подключить eduVULCAN
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: vulcan-state
+  cancel-in-progress: false
+
+jobs:
+  register:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Установить библиотеки
+        run: pip install -q -r requirements.txt
+
+      - name: Восстановить прошлое состояние (если есть)
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          if [ -f state.enc ]; then python state.py unpack; else echo "Первое подключение."; fi
+
+      - name: Зарегистрировать бота как новое устройство
+        env:
+          AP_PAYLOAD: ${{ secrets.AP_PAYLOAD }}
+        run: |
+          if [ -z "$AP_PAYLOAD" ]; then
+            echo "::error::Секрет AP_PAYLOAD пустой. См. инструкцию, шаг 9."
+            exit 1
+          fi
+          mkdir -p debug_output
+          printf '%s' "$AP_PAYLOAD" > debug_output/ap.txt
+          if python -m eduvulcan.cli bootstrap debug_output/ap.txt > /dev/null 2>&1; then
+            echo "Регистрация прошла успешно."
+          else
+            rm -f debug_output/ap.txt
+            echo "::error::Регистрация не удалась. Скорее всего, код истёк или скопирован не целиком. Повторите шаг 9 быстрее."
+            exit 1
+          fi
+          rm -f debug_output/ap.txt
+          test -s debug_output/session.json || { echo "::error::Файл доступа не создан."; exit 1; }
+
+      - name: Проверить, что бот видит дневник
+        run: |
+          python - <<'PY'
+          import asyncio
+          from eduvulcan import EduVulcanClient, JsonFileStorage
+          async def main():
+              c = EduVulcanClient(storage=JsonFileStorage("debug_output/session.json"))
+              try:
+                  st = await c.get_students()
+                  print(f"Бот видит учеников: {len(st)}")
+              finally:
+                  await c.close()
+          asyncio.run(main())
+          PY
+
+      - name: Зашифровать и сохранить доступ
+        env:
+          STATE_KEY: ${{ secrets.STATE_KEY }}
+        run: |
+          python state.py pack
+          git config user.name "vulcan-bot"
+          git config user.email "vulcan-bot@users.noreply.github.com"
+          git add state.enc
+          git diff --cached --quiet || (git commit -q -m "Подключение eduVULCAN" && git push -q)
+          echo "Готово. Теперь удалите секрет AP_PAYLOAD."
