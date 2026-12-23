@@ -148,18 +148,58 @@ def _chunks(text: str, size: int = 4500):
     return parts
 
 
+def _tr_google_api(text: str) -> str:
+    """Перевод через открытый адрес Google Translate (работает и с серверов)."""
+    r = httpx.get(
+        "https://translate.googleapis.com/translate_a/single",
+        params={"client": "gtx", "sl": "pl", "tl": "ru", "dt": "t", "q": text},
+        timeout=20,
+    )
+    r.raise_for_status()
+    data = r.json()
+    out = "".join(part[0] for part in (data[0] or []) if part and part[0])
+    if not out.strip():
+        raise ValueError("пустой ответ")
+    return out
+
+
+def _tr_deep_google(text: str) -> str:
+    return GoogleTranslator(source="pl", target="ru").translate(text) or ""
+
+
+def _tr_mymemory(text: str) -> str:
+    from deep_translator import MyMemoryTranslator
+    tr = MyMemoryTranslator(source="pl-PL", target="ru-RU")
+    return "\n".join(tr.translate(c) or c for c in _chunks(text, 450))
+
+
+TRANSLATORS = [("google-api", _tr_google_api), ("google", _tr_deep_google), ("mymemory", _tr_mymemory)]
+
+
 def translate_sync(text: str) -> str:
     if not text.strip():
         return text
-    tr = GoogleTranslator(source="pl", target="ru")
-    return "\n".join(tr.translate(c) or c for c in _chunks(text))
+    parts = []
+    for chunk in _chunks(text, 1800):
+        last_err = None
+        for name, fn in TRANSLATORS:
+            try:
+                res = fn(chunk)
+                if res and res.strip():
+                    parts.append(res)
+                    break
+            except Exception as e:  # пробуем следующий переводчик
+                last_err = f"{name}: {type(e).__name__}"
+        else:
+            raise RuntimeError(f"все переводчики не сработали ({last_err})")
+    return "\n".join(parts)
 
 
 async def translate(text: str) -> str:
     try:
         return await asyncio.to_thread(translate_sync, text)
     except Exception as e:
-        log.error("Ошибка перевода: %s", e)
+        log.error("Ошибка перевода: %s", e)  # без текста письма
         return f"[перевод не удался, оригинал]\n{text}"
 
 
